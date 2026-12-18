@@ -137,7 +137,7 @@ cargo build --release
   写入 config.yaml → 重启 mihomo」
 - 设置页「运行方式」区块的**启动/停止/重启**按钮直接管理 mihomo 进程
 - 所有配置存放在 `%APPDATA%\mihomo-tui\`：`config.yaml`、`mihomo.pid`、`mihomo.log`、
-  `settings.toml`、`subscriptions.toml`、`overrides.toml`
+  `settings.toml`、`subscriptions.toml`、`overrides.toml`、`cover.yaml`
 - mihomo 以子进程方式运行（`CREATE_NO_WINDOW`，不弹控制台窗口）；**TUI 退出后 mihomo
   继续运行**，再次启动 TUI 可看到状态并停止/重启
 
@@ -426,6 +426,7 @@ examples/
 | `settings.toml` | TOML | 网络设置（NetworkSettings，含 tun/dns 嵌套） |
 | `subscriptions.toml` | YAML | 订阅列表（含解析缓存） |
 | `overrides.toml` | YAML | 自定义规则（旧版自定义规则组字段已废弃，启动时自动清空） |
+| `cover.yaml` | YAML | 最终覆盖配置（最高优先级，首次启动自动生成带注释模板；合并时深度覆写到 `config.yaml`） |
 
 **settings.toml**（示例）：
 
@@ -504,6 +505,28 @@ rules:
 ```
 
 内置目标（保留名，不可用作组名/节点名）：`DIRECT` `REJECT` `REJECT-DROP` `COMPATIBLE` `PASS` `PASS-RULE` `GLOBAL`。
+
+**cover.yaml**（最高优先级最终覆盖配置，完整模板见 `resources/cover.yaml`）：
+
+首次启动或刷新合并配置时，若配置目录中不存在 `cover.yaml`，会自动生成带注释的默认模板（保留层级结构、注释掉全部真实值，默认不覆盖任何项）。需要自定义 `settings.toml` 未暴露的 mihomo 字段，或强行固定某些字段时，直接取消对应项注释即可：
+
+- **优先级最高**：在 `settings.toml`、订阅与 `overrides.toml` 合并完成后的最后一步执行；
+- **映射深度合并**：只覆盖取消注释的子键，同级其余配置保持不变；
+- **数组/标量直接覆写**：取消注释的数组（如 `tun.route-exclude-address`、`dns.fake-ip-filter`）或标量会直接覆盖最终 `config.yaml` 中对应键；
+- **空层级占位安全忽略**：未被取消注释的层级（解析为 `null`）不会清空或污染最终配置。
+
+```yaml
+tun:
+  # strict-route: true
+  route-exclude-address:
+    - 169.254.0.0/16
+
+dns:
+  fake-ip-filter:
+    - "*.lan"
+    - "+.local"
+    - "+.argotunnel.com"
+```
 
 ## FAQ
 

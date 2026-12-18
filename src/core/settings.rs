@@ -73,6 +73,13 @@ pub fn overrides_path() -> PathBuf {
     config_dir().join("overrides.toml")
 }
 
+/// cover.yaml 默认模板（保留层级占位、注释掉所有真实值，避免覆盖已有配置）。
+pub const COVER_TEMPLATE: &str = include_str!("../../resources/cover.yaml");
+
+pub fn cover_path() -> PathBuf {
+    config_dir().join("cover.yaml")
+}
+
 /// 将 table 中所有含 `-` 的 kebab-case 键规范化为 snake_case。
 /// 若同一表内同时存在 snake_case 与 kebab-case：
 /// - 两者均为数组时按序合并去重（保留原项并追加 kebab-case 中的新增项）；
@@ -165,6 +172,19 @@ pub fn load_overrides() -> Result<Overrides, SettingsError> {
 pub fn save_overrides(o: &Overrides) -> Result<(), SettingsError> {
     let body = serde_yaml::to_string(o).map_err(|e| SettingsError::Yaml(e.to_string()))?;
     atomic_write(&overrides_path(), body.as_bytes())
+}
+
+/// 读取最终覆盖配置 cover.yaml；文件缺失 → 写入带注释模板并返回模板内容。
+pub fn load_cover() -> Result<String, SettingsError> {
+    let p = cover_path();
+    match fs::read_to_string(&p) {
+        Ok(content) => Ok(content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            atomic_write(&p, COVER_TEMPLATE.as_bytes())?;
+            Ok(COVER_TEMPLATE.to_string())
+        }
+        Err(e) => Err(SettingsError::Io(e.to_string())),
+    }
 }
 
 /// 跨平台随机 16 字节（getrandom）→ 32 hex 小写字符。
@@ -417,7 +437,7 @@ mixed_port = 7892\nlog_level = \"info\"\nexternal_controller = \"127.0.0.1:9090\
 nameserver = [\"https://doh.pub/dns-query\"]\ndefault_nameserver = [\"223.5.5.5\"]\nfallback = []\nfake_ip_filter = []\n";
             std::fs::write(settings_path(), old).unwrap();
             let s = load_settings().unwrap();
-            assert_eq!(s.run_mode, RunMode::Systemd);
+            assert_eq!(s.run_mode, RunMode::default());
         });
     }
 
@@ -682,6 +702,30 @@ fake-ip-filter = ["*.lan", "+.local", "+.argotunnel.com"]
                     serde_yaml::Value::String("+.argotunnel.com".into()),
                 ])
             );
+        });
+    }
+
+    /// cover.yaml：缺失时自动生成模板并落盘，再次读取保留用户修改。
+    #[test]
+    fn load_cover_creates_template_and_preserves_custom_edits() {
+        with_dir(|| {
+            assert!(!cover_path().exists());
+            let initial = load_cover().unwrap();
+            assert_eq!(initial, COVER_TEMPLATE);
+            assert!(cover_path().exists());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(cover_path()).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "cover.yaml 权限应为 0600");
+            }
+
+            let custom = "tun:
+  route-exclude-address:
+    - 169.254.0.0/16
+";
+            std::fs::write(cover_path(), custom).unwrap();
+            assert_eq!(load_cover().unwrap(), custom);
         });
     }
 

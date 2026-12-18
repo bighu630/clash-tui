@@ -1,0 +1,132 @@
+# mihomo 最终覆盖配置（最高优先级）
+# 位置：~/.config/mihomo-tui/cover.yaml（Windows：%APPDATA%\mihomo-tui\cover.yaml）
+#
+# 合并规则：
+# 1. 在每次合并生成 config.yaml 的最后一步执行，优先级高于 settings.toml、订阅与 overrides.toml。
+# 2. 映射（object）按层级深度合并：只覆盖取消注释的键，其余已有键保持不变。
+# 3. 数组（list）与标量值在取消注释后会直接覆写对应键。
+# 4. 所有真实值默认已注释，仅保留层级占位（解析为空/null）；空层级不会覆盖或清空已有配置。
+
+# --- 基础网络 ---
+# port: 7890
+# socks-port: 7891
+# mixed-port: 7892
+# allow-lan: false
+# bind-address: "*"
+# mode: rule
+# ipv6: false
+# log-level: info
+# find-process-mode: strict
+# unified-delay: true
+# tcp-concurrent: true
+# keep-alive-interval: 15
+# geodata-mode: true
+# geo-auto-update: false
+# geo-update-interval: 24
+
+tun:
+  # enable: true
+  # stack: mixed
+  # device: Mihomo
+  # auto-route: true
+  # auto-redirect: false
+  # auto-detect-interface: true
+  # strict-route: true
+  # mtu: 9000
+  # gso: true
+  # gso-max-size: 65536
+  # udp-timeout: 300
+  # endpoint-independent-nat: false
+  # dns-hijack:
+  #   - any:53
+  #   - tcp://any:53
+  # route-address:
+  #   - 0.0.0.0/1
+  #   - 128.0.0.0/1
+  # route-exclude-address:
+  #   - 169.254.0.0/16
+  #   - 192.168.0.0/16
+  #   - fc00::/7
+
+dns:
+  # enable: true
+  # prefer-h3: false
+  # listen: 0.0.0.0:1053
+  # ipv6: false
+  # enhanced-mode: fake-ip
+  # fake-ip-range: 198.18.0.1/16
+  # fake-ip-filter-mode: blacklist
+  # fake-ip-filter:
+  #   - "*.lan"
+  #   - "+.local"
+  #   - "+.argotunnel.com"
+  # default-nameserver:
+  #   - 223.5.5.5
+  #   - 119.29.29.29
+  # nameserver:
+  #   - https://doh.pub/dns-query
+  #   - https://dns.alidns.com/dns-query
+  # proxy-server-nameserver:
+  #   - https://doh.pub/dns-query
+  # direct-nameserver:
+  #   - system
+  # fallback:
+  #   - tls://dns.alidns.com
+  #   - tls://dot.pub
+  fallback-filter:
+    # geoip: true
+    # geoip-code: CN
+    # ipcidr:
+    #   - 240.0.0.0/4
+    # domain:
+    #   - "+.google.com"
+  nameserver-policy:
+    # "+.internal.example.com": "192.168.1.1"
+
+sniffer:
+  # enable: true
+  # force-dns-mapping: true
+  # parse-pure-ip: true
+  # override-destination: true
+  sniff:
+    HTTP:
+      # ports: [80, 8080-8880]
+      # override-destination: true
+    TLS:
+      # ports: [443, 8443]
+      # override-destination: true
+    QUIC:
+      # ports: [443, 8443]
+  # force-domain:
+  #   - "+.v2ex.com"
+  # skip-domain:
+  #   - "Mijia Cloud"
+  # skip-src-address:
+  #   - 192.168.0.0/16
+  # skip-dst-address:
+  #   - 192.168.0.0/16
+
+profile:
+  # store-selected: true
+  # store-fake-ip: true
+
+hosts:
+  # "example.local": 127.0.0.1
+
+geox-url:
+  # geoip: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat"
+  # geosite: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat"
+  # mmdb: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb"
+  # asn: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb"
+
+ntp:
+  # enable: false
+  # write-to-system: false
+  # server: time.apple.com
+  # port: 123
+  # interval: 30
+
+experimental:
+  # quic-go-disable-gso: false
+  # quic-go-disable-ecn: false
+  # dialer-ip4p-convert: false

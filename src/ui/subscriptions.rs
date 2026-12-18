@@ -10,7 +10,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::app::{AppState, UiCommand};
-use crate::core::merger::{merge, MergeContext};
+use crate::core::merger::{merge_with_cover, MergeContext};
 use crate::core::models::Subscription;
 use crate::core::settings::save_subscriptions;
 use crate::ui::widgets::{
@@ -182,12 +182,25 @@ impl SubscriptionsPage {
         }
         // 若外部修改过 settings.toml，先同步磁盘最新配置再合并
         st.sync_settings_from_disk();
+        let cover = match st.load_cover_for_merge() {
+            Ok(c) => c,
+            Err(e) => {
+                self.popup = Some(SubPopup::Message(MessagePopup::new(
+                    "合并失败".to_string(),
+                    vec![format!("读取 cover.yaml 失败: {e}")],
+                )));
+                return None;
+            }
+        };
         // M4：先合并。失败时不改动 active 标记与落盘状态
-        match merge(MergeContext {
-            settings: &st.settings,
-            overrides: &st.overrides,
-            subscription: Some(&st.subs[idx]),
-        }) {
+        match merge_with_cover(
+            MergeContext {
+                settings: &st.settings,
+                overrides: &st.overrides,
+                subscription: Some(&st.subs[idx]),
+            },
+            cover.as_deref(),
+        ) {
             Ok(out) => {
                 // 记住原 active 标记，落盘失败时回滚内存（M4 残留：内存已改磁盘未落）
                 let prev_active = st.subs.iter().position(|s| s.active);

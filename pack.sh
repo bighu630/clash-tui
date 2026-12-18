@@ -11,13 +11,18 @@ CFG="${MIHOMO_TUI_SETTINGS_DIR:-$HOME/.config/mihomo-tui}"
 
 [ -x "$BIN" ] || { echo "错误: 未找到 $BIN，请先 cargo build --release" >&2; exit 1; }
 [ -d "$CFG" ] || { echo "错误: 配置目录不存在: $CFG" >&2; exit 1; }
-for f in settings.toml subscriptions.toml overrides.toml; do
-  [ -f "$CFG/$f" ] || { echo "警告: 缺少 $CFG/$f（会跳过）" >&2; }
+CFG_FILES=()
+for f in settings.toml subscriptions.toml overrides.toml cover.yaml; do
+  if [ -f "$CFG/$f" ]; then
+    CFG_FILES+=("$f")
+  else
+    echo "警告: 缺少 $CFG/$f（会跳过）" >&2
+  fi
 done
 
 tar -czf "$OUT" \
   -C "$(dirname "$BIN")" "$(basename "$BIN")" \
-  -C "$CFG" settings.toml subscriptions.toml overrides.toml \
+  -C "$CFG" "${CFG_FILES[@]}" \
   -C "$ROOT" README.md
 
 echo "已生成 $OUT"

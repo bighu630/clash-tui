@@ -61,9 +61,81 @@ fn inject_auto_group(
     group_names.push(AUTO_GROUP_NAME.to_string());
 }
 
-/// 组装 config.yaml。顶层键顺序：网络段 → profile → proxy-groups → rules → proxies。
+/// 值是否为「空层级占位」（Null 或递归全为 Null 的 Mapping）。
+/// 用于跳过 cover.yaml 模板中仅保留层级但真实值全被注释的区块，避免覆写或污染已有配置。
+fn is_effectively_empty(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Mapping(m) => m.values().all(is_effectively_empty),
+        _ => false,
+    }
+}
+
+/// 递归剔除 Mapping 中所有空层级占位（Null / 全 Null 子映射），仅保留真实配置值。
+fn prune_empty_nulls(v: Value) -> Value {
+    match v {
+        Value::Mapping(m) => {
+            let mut out = Mapping::new();
+            for (k, val) in m {
+                if !is_effectively_empty(&val) {
+                    out.insert(k, prune_empty_nulls(val));
+                }
+            }
+            Value::Mapping(out)
+        }
+        other => other,
+    }
+}
+
+/// 将 cover 映射深度合并到 base（cover 优先级最高）：
+/// - 空层级占位（Null / 全 Null 子映射）直接跳过，不清空也不注入 null 键；
+/// - 双方均为 Mapping 时递归合并（保留 base 中未在 cover 出现的兄弟键）；
+/// - 标量、数组（含显式 `[]`）或类型不同时直接以 cover 覆写。
+fn deep_merge_mapping(base: &mut Mapping, cover: Mapping) {
+    for (k, cv) in cover {
+        if is_effectively_empty(&cv) {
+            continue;
+        }
+        match (base.get_mut(&k), cv) {
+            (Some(Value::Mapping(base_sub)), Value::Mapping(cover_sub)) => {
+                deep_merge_mapping(base_sub, cover_sub);
+            }
+            (_, cv) => {
+                base.insert(k, prune_empty_nulls(cv));
+            }
+        }
+    }
+}
+
+/// 解析并应用 cover.yaml 到已组装好的顶层 Mapping（最高优先级）。
+fn apply_cover_yaml(root: &mut Mapping, cover_yaml: &str) -> Result<(), MergeError> {
+    let val: Value = serde_yaml::from_str(cover_yaml).map_err(|e| MergeError {
+        message: format!("cover.yaml 解析失败: {e}"),
+    })?;
+    match val {
+        Value::Null => Ok(()),
+        Value::Mapping(cover_map) => {
+            deep_merge_mapping(root, cover_map);
+            Ok(())
+        }
+        _ => Err(MergeError {
+            message: "cover.yaml 顶层必须是 YAML 映射（key: value）".into(),
+        }),
+    }
+}
+
+/// 组装 config.yaml（不含 cover.yaml）。
+/// 顶层键顺序：网络段 → profile → proxy-groups → rules → proxies。
 /// 订阅组原样透传（不再去重/剔除失效成员/循环检测，订阅侧问题由 mihomo -t 预校验兜底）。
 pub fn merge(ctx: MergeContext) -> Result<MergeOutput, MergeError> {
+    merge_with_cover(ctx, None)
+}
+
+/// 组装 config.yaml，并在最后一步以最高优先级深度合并可选的 cover.yaml。
+pub fn merge_with_cover(
+    ctx: MergeContext,
+    cover_yaml: Option<&str>,
+) -> Result<MergeOutput, MergeError> {
     let mut warnings: Vec<String> = Vec::new();
 
     // ---------- 1. 订阅节点（重名去重：保留首个） ----------
@@ -370,6 +442,11 @@ pub fn merge(ctx: MergeContext) -> Result<MergeOutput, MergeError> {
     }
     if !nodes.is_empty() {
         kv(&mut root, "proxies", Value::Sequence(nodes));
+    }
+
+    // ---------- 9. 最终覆盖：cover.yaml（最高优先级深度合并） ----------
+    if let Some(raw) = cover_yaml {
+        apply_cover_yaml(&mut root, raw)?;
     }
 
     let config = serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| MergeError {
@@ -1364,5 +1441,188 @@ mod tests {
             rs[0],
             Value::String("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve".into())
         );
+    }
+
+    #[test]
+    fn cover_template_is_valid_yaml_and_noop_on_merge() {
+        let s = NetworkSettings::default();
+        let o = Overrides::default();
+        let base = merge(MergeContext {
+            settings: &s,
+            overrides: &o,
+            subscription: None,
+        })
+        .expect("基础 merge 应成功");
+        let with_tpl = merge_with_cover(
+            MergeContext {
+                settings: &s,
+                overrides: &o,
+                subscription: None,
+            },
+            Some(crate::core::settings::COVER_TEMPLATE),
+        )
+        .expect("默认 cover.yaml 模板合并应成功");
+        assert_eq!(
+            with_tpl.config, base.config,
+            "未取消注释的 cover.yaml 模板不应改动任何生成结果"
+        );
+    }
+
+    #[test]
+    fn cover_yaml_deep_merges_with_highest_priority_and_prunes_nulls() {
+        let s = NetworkSettings {
+            mode: "rule".into(),
+            tun: TunSettings {
+                enable: false,
+                mtu: 9000,
+                ..TunSettings::default()
+            },
+            ..NetworkSettings::default()
+        };
+        let cover = r#"
+mode: global
+geodata-mode: true
+tun:
+  enable: true
+  strict-route: true
+  route-exclude-address:
+    - 169.254.0.0/16
+dns:
+  fake-ip-filter:
+    - "*.lan"
+    - "+.local"
+    - "+.argotunnel.com"
+  fallback-filter:
+    # geoip: true
+  nameserver-policy:
+    "+.corp.local": "10.0.0.53"
+sniffer:
+  sniff:
+    HTTP:
+      # ports: [80]
+    QUIC:
+      ports: [443]
+ntp:
+  enable: true
+  server: time.apple.com
+experimental:
+  # quic-go-disable-gso: false
+"#;
+        let out = merge_with_cover(
+            MergeContext {
+                settings: &s,
+                overrides: &Overrides::default(),
+                subscription: None,
+            },
+            Some(cover),
+        )
+        .expect("cover 合并应成功");
+        let v: Value = serde_yaml::from_str(&out.config).unwrap();
+
+        // 最高优先级标量覆盖 + 新顶层键
+        assert_eq!(v["mode"], Value::String("global".into()));
+        assert_eq!(v["geodata-mode"], Value::Bool(true));
+
+        // tun 深度合并：覆写 enable/新增 strict-route 与 route-exclude-address，同时保留原 stack/mtu/auto-route
+        assert_eq!(v["tun"]["enable"], Value::Bool(true));
+        assert_eq!(v["tun"]["strict-route"], Value::Bool(true));
+        assert_eq!(v["tun"]["mtu"], Value::Number(9000.into()));
+        assert_eq!(v["tun"]["stack"], Value::String("mixed".into()));
+        assert_eq!(
+            v["tun"]["route-exclude-address"],
+            Value::Sequence(vec![Value::String("169.254.0.0/16".into())])
+        );
+
+        // dns 深度合并：fake-ip-filter 覆写，nameserver-policy 新增，原 listen 保留，空 fallback-filter 不注入
+        assert_eq!(v["dns"]["listen"], Value::String("0.0.0.0:1053".into()));
+        assert_eq!(
+            v["dns"]["fake-ip-filter"],
+            Value::Sequence(vec![
+                Value::String("*.lan".into()),
+                Value::String("+.local".into()),
+                Value::String("+.argotunnel.com".into()),
+            ])
+        );
+        assert_eq!(
+            v["dns"]["nameserver-policy"]["+.corp.local"],
+            Value::String("10.0.0.53".into())
+        );
+        assert!(!v["dns"]
+            .as_mapping()
+            .unwrap()
+            .contains_key(Value::String("fallback-filter".into())));
+
+        // sniffer.sniff 深度合并：原有 HTTP 保留不被空占位清空，新增 QUIC
+        assert_eq!(
+            v["sniffer"]["sniff"]["HTTP"]["override-destination"],
+            Value::Bool(true)
+        );
+        assert_eq!(
+            v["sniffer"]["sniff"]["QUIC"]["ports"],
+            Value::Sequence(vec![Value::Number(443.into())])
+        );
+
+        // 新建非空 section 写入，空 experimental 占位不污染顶层
+        assert_eq!(v["ntp"]["enable"], Value::Bool(true));
+        assert_eq!(v["ntp"]["server"], Value::String("time.apple.com".into()));
+        assert!(!v
+            .as_mapping()
+            .unwrap()
+            .contains_key(Value::String("experimental".into())));
+    }
+
+    #[test]
+    fn cover_yaml_explicit_empty_array_and_false_override_base() {
+        let s = NetworkSettings {
+            tun: TunSettings {
+                enable: true,
+                route_exclude_address: vec!["192.168.0.0/16".into()],
+                ..TunSettings::default()
+            },
+            ..NetworkSettings::default()
+        };
+        let cover = "tun:
+  enable: false
+  route-exclude-address: []
+";
+        let out = merge_with_cover(
+            MergeContext {
+                settings: &s,
+                overrides: &Overrides::default(),
+                subscription: None,
+            },
+            Some(cover),
+        )
+        .expect("显式空数组/false 覆盖应成功");
+        let v: Value = serde_yaml::from_str(&out.config).unwrap();
+        assert_eq!(v["tun"]["enable"], Value::Bool(false));
+        assert_eq!(v["tun"]["route-exclude-address"], Value::Sequence(vec![]));
+    }
+
+    #[test]
+    fn cover_yaml_invalid_syntax_or_non_mapping_returns_error() {
+        let s = NetworkSettings::default();
+        let o = Overrides::default();
+        let e1 = merge_with_cover(
+            MergeContext {
+                settings: &s,
+                overrides: &o,
+                subscription: None,
+            },
+            Some("tun: [broken"),
+        )
+        .unwrap_err();
+        assert!(e1.message.contains("cover.yaml 解析失败"));
+
+        let e2 = merge_with_cover(
+            MergeContext {
+                settings: &s,
+                overrides: &o,
+                subscription: None,
+            },
+            Some("- just-a-list"),
+        )
+        .unwrap_err();
+        assert!(e2.message.contains("cover.yaml 顶层必须是 YAML 映射"));
     }
 }

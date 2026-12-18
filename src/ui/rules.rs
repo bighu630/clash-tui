@@ -11,7 +11,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::app::{AppState, UiCommand};
-use crate::core::merger::{merge, MergeContext};
+use crate::core::merger::{merge_with_cover, MergeContext};
 use crate::core::models::{UserRule, BUILTIN_TARGETS};
 use crate::core::settings::save_overrides;
 use crate::ui::widgets::{
@@ -424,12 +424,25 @@ impl RulesPage {
             return None;
         }
         st.sync_settings_from_disk();
+        let cover = match st.load_cover_for_merge() {
+            Ok(c) => c,
+            Err(e) => {
+                self.popup = Some(RulePopup::Message(MessagePopup::new(
+                    "合并失败".into(),
+                    vec![format!("读取 cover.yaml 失败: {e}")],
+                )));
+                return None;
+            }
+        };
         let active = st.subs.iter().find(|s| s.active);
-        match merge(MergeContext {
-            settings: &st.settings,
-            overrides: &st.overrides,
-            subscription: active,
-        }) {
+        match merge_with_cover(
+            MergeContext {
+                settings: &st.settings,
+                overrides: &st.overrides,
+                subscription: active,
+            },
+            cover.as_deref(),
+        ) {
             Err(e) => {
                 let lines: Vec<String> = e.to_string().lines().map(String::from).collect();
                 self.popup = Some(RulePopup::Message(MessagePopup::new(

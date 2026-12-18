@@ -35,7 +35,8 @@ use crate::core::exit_ip::{self, ExitInfo, ProxyPorts};
 use crate::core::models::RunMode;
 use crate::core::models::{NetworkSettings, Overrides, Subscription, SubscriptionCache};
 use crate::core::settings::{
-    load_overrides, load_settings, load_subscriptions, save_overrides, save_subscriptions,
+    load_cover, load_overrides, load_settings, load_subscriptions, save_overrides,
+    save_subscriptions, SettingsError,
 };
 use crate::ui::dashboard::DashboardPage;
 use crate::ui::groups::GroupsPage;
@@ -109,6 +110,10 @@ impl AppState {
             }
             notices.push_back((Instant::now(), msg));
         }
+        // 启动时自动确保 cover.yaml 模板存在（仅在文件缺失时创建，不覆盖用户修改）
+        if let Err(e) = load_cover() {
+            notices.push_back((Instant::now(), format!("[✗] 初始化 cover.yaml 失败: {e}")));
+        }
         Self {
             settings,
             subs,
@@ -139,6 +144,15 @@ impl AppState {
             Ok(s) => self.settings = s,
             Err(e) => self.notice(format!("[✗] 重载 settings.toml 失败（沿用内存配置）: {e}")),
         }
+    }
+
+    /// 合并 config.yaml 前读取磁盘最新的 cover.yaml（最高优先级覆盖配置）。
+    /// 仅在由磁盘初始化的真实运行态读取，避免内存单测误读宿主配置目录。
+    pub fn load_cover_for_merge(&self) -> Result<Option<String>, SettingsError> {
+        if !self.settings_loaded_from_disk {
+            return Ok(None);
+        }
+        load_cover().map(Some)
     }
 
     /// 追加通知（记录到达时刻），保留最近 5 条。
@@ -2689,6 +2703,13 @@ fake-ip-filter = ["*.lan", "+.local", "+.argotunnel.com"]
                 st.settings.dns.fake_ip_filter,
                 vec!["*.lan", "+.local", "+.argotunnel.com"]
             );
+            // AppState::load 同时应已自动初始化 cover.yaml 模板，后续修改实时生效
+            assert!(crate::core::settings::cover_path().exists());
+            let cover = "tun:
+  strict-route: true
+";
+            std::fs::write(crate::core::settings::cover_path(), cover).unwrap();
+            assert_eq!(st.load_cover_for_merge().unwrap().as_deref(), Some(cover));
         });
     }
 

@@ -2,9 +2,9 @@
 //! 配置目录可用环境变量 MIHOMO_TUI_SETTINGS_DIR 覆盖（缺省 ~/.config/mihomo-tui）。
 //! 用法：`cargo run --example merge_sample > /tmp/config.yaml && mihomo -t -f /tmp/config.yaml`
 
-use mihomo_tui::core::merger::{merge, MergeContext};
+use mihomo_tui::core::merger::{merge_with_cover, MergeContext};
 use mihomo_tui::core::models::Subscription;
-use mihomo_tui::core::settings::{load_overrides, load_settings, load_subscriptions};
+use mihomo_tui::core::settings::{load_cover, load_overrides, load_settings, load_subscriptions};
 
 fn main() {
     let settings = match load_settings() {
@@ -34,11 +34,22 @@ fn main() {
         eprintln!("注意: 没有激活的订阅（仅输出网络段与自定义配置）");
     }
 
-    match merge(MergeContext {
-        settings: &settings,
-        overrides: &overrides,
-        subscription: active,
-    }) {
+    let cover = match load_cover() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("加载 cover.yaml 失败: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    match merge_with_cover(
+        MergeContext {
+            settings: &settings,
+            overrides: &overrides,
+            subscription: active,
+        },
+        Some(&cover),
+    ) {
         Ok(out) => {
             for w in &out.warnings {
                 eprintln!("警告: {w}");

@@ -11,7 +11,7 @@ use ratatui::Frame;
 
 use crate::app::{AppState, UiCommand};
 use crate::core::apply::{find_mihomo_in_path, ProcOp, RunStatus};
-use crate::core::merger::{merge, MergeContext};
+use crate::core::merger::{merge_with_cover, MergeContext};
 use crate::core::mihomo_bin::validate_mihomo_bin;
 use crate::core::models::{DnsSettings, NetworkSettings, RunMode, TunSettings};
 use crate::core::settings::{generate_secret, save_settings};
@@ -578,12 +578,25 @@ impl SettingsPage {
                 if !apply {
                     return None;
                 }
+                let cover = match st.load_cover_for_merge() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        self.popup = Some(MessagePopup::new(
+                            "合并失败".into(),
+                            vec![format!("读取 cover.yaml 失败: {e}")],
+                        ));
+                        return None;
+                    }
+                };
                 let active = st.subs.iter().find(|sub| sub.active);
-                match merge(MergeContext {
-                    settings: &s,
-                    overrides: &st.overrides,
-                    subscription: active,
-                }) {
+                match merge_with_cover(
+                    MergeContext {
+                        settings: &s,
+                        overrides: &st.overrides,
+                        subscription: active,
+                    },
+                    cover.as_deref(),
+                ) {
                     Err(e) => {
                         self.popup = Some(MessagePopup::new(
                             "合并失败".into(),

@@ -423,6 +423,7 @@ impl RulesPage {
         if !self.dirty {
             return None;
         }
+        st.sync_settings_from_disk();
         let active = st.subs.iter().find(|s| s.active);
         match merge(MergeContext {
             settings: &st.settings,

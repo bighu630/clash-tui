@@ -43,29 +43,35 @@ pub const BUILTIN_TARGETS: [&str; 7] = [
 
 /// 网络段配置（等价于 mihomo config.yaml 的网络字段 + secret）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NetworkSettings {
     /// "rule" | "global" | "direct"
     pub mode: String,
     pub ipv6: bool,
+    #[serde(alias = "allow-lan")]
     pub allow_lan: bool,
     /// 7890
     pub port: u16,
     /// 7891
+    #[serde(alias = "socks-port")]
     pub socks_port: u16,
     /// 7892
+    #[serde(alias = "mixed-port")]
     pub mixed_port: u16,
     /// "info"
+    #[serde(alias = "log-level")]
     pub log_level: String,
     /// "127.0.0.1:9090"
+    #[serde(alias = "external-controller")]
     pub external_controller: String,
     /// 随机 32 hex（每次 Default 重新生成）
     pub secret: String,
     /// 运行方式（TUI 侧设置，不写入 config.yaml）
-    #[serde(default)]
+    #[serde(default, alias = "run-mode")]
     pub run_mode: RunMode,
     /// mihomo 可执行文件路径（Windows 专用，存 settings.toml；
     /// Linux 走 root 侧 /etc/mihomo-tui/mihomo.conf，本字段恒为空）
-    #[serde(default)]
+    #[serde(default, alias = "mihomo-bin")]
     pub mihomo_bin: String,
     pub tun: TunSettings,
     pub dns: DnsSettings,
@@ -93,20 +99,35 @@ impl Default for NetworkSettings {
 
 /// TUN 段配置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TunSettings {
     pub enable: bool,
     /// "system" | "gvisor" | "mixed"
     pub stack: String,
+    #[serde(alias = "auto-route")]
     pub auto_route: bool,
     /// 是否自动重定向（依赖 auto-route 与 CAP_NET_ADMIN）；三态，默认不配置（None→不写键，由 mihomo 自行决定）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "auto-redirect"
+    )]
     pub auto_redirect: Option<bool>,
     /// 是否自动检测出口接口；三态，默认不配置（None→不写键，由 mihomo 自行决定）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "auto-detect-interface"
+    )]
     pub auto_detect_interface: Option<bool>,
     /// 启用 auto-route 时排除的自定义网段（IPv4/IPv6 CIDR 数组，如 192.168.0.0/16、fc00::/7）；为空时不写键
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        alias = "route-exclude-address"
+    )]
     pub route_exclude_address: Vec<String>,
+    #[serde(alias = "dns-hijack")]
     pub dns_hijack: Vec<String>,
     pub mtu: u16,
 }
@@ -128,15 +149,20 @@ impl Default for TunSettings {
 
 /// DNS 段配置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DnsSettings {
     pub enable: bool,
     pub listen: String,
     /// "fake-ip" | "redir-host"
+    #[serde(alias = "enhanced-mode")]
     pub enhanced_mode: String,
+    #[serde(alias = "fake-ip-range")]
     pub fake_ip_range: String,
     pub nameserver: Vec<String>,
+    #[serde(alias = "default-nameserver")]
     pub default_nameserver: Vec<String>,
     pub fallback: Vec<String>,
+    #[serde(alias = "fake-ip-filter")]
     pub fake_ip_filter: Vec<String>,
 }
 

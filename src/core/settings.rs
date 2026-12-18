@@ -73,11 +73,53 @@ pub fn overrides_path() -> PathBuf {
     config_dir().join("overrides.toml")
 }
 
+/// 将 table 中所有含 `-` 的 kebab-case 键规范化为 snake_case。
+/// 若同一表内同时存在 snake_case 与 kebab-case：
+/// - 两者均为数组时按序合并去重（保留原项并追加 kebab-case 中的新增项）；
+/// - 其余情况以 kebab-case 覆盖 snake_case。
+fn normalize_kebab_keys(table: &mut toml::Table) {
+    let kebab_keys: Vec<String> = table.keys().filter(|k| k.contains('-')).cloned().collect();
+    for kebab in kebab_keys {
+        let Some(val) = table.remove(&kebab) else {
+            continue;
+        };
+        let snake = kebab.replace('-', "_");
+        match (table.get_mut(&snake), val) {
+            (Some(toml::Value::Array(existing)), toml::Value::Array(extra)) => {
+                for item in extra {
+                    if !existing.contains(&item) {
+                        existing.push(item);
+                    }
+                }
+            }
+            (_, val) => {
+                table.insert(snake, val);
+            }
+        }
+    }
+}
+
+/// 解析 settings.toml：兼容 kebab-case（如 route-exclude-address、fake-ip-filter）
+/// 与 snake_case 混写，缺省字段回退默认值。
+pub fn parse_settings_toml(raw: &str) -> Result<NetworkSettings, SettingsError> {
+    let mut table: toml::Table =
+        toml::from_str(raw).map_err(|e| SettingsError::Toml(e.to_string()))?;
+    normalize_kebab_keys(&mut table);
+    for section in ["tun", "dns"] {
+        if let Some(toml::Value::Table(sub)) = table.get_mut(section) {
+            normalize_kebab_keys(sub);
+        }
+    }
+    toml::Value::Table(table)
+        .try_into()
+        .map_err(|e| SettingsError::Toml(e.to_string()))
+}
+
 /// 读取网络设置；文件缺失 → 默认值并落盘。
 pub fn load_settings() -> Result<NetworkSettings, SettingsError> {
     let p = settings_path();
     match fs::read_to_string(&p) {
-        Ok(s) => toml::from_str(&s).map_err(|e| SettingsError::Toml(e.to_string())),
+        Ok(s) => parse_settings_toml(&s),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let def = NetworkSettings::default();
             save_settings(&def)?;
@@ -531,6 +573,114 @@ nameserver = [\"https://doh.pub/dns-query\"]\ndefault_nameserver = [\"223.5.5.5\
             assert_eq!(
                 back_set.tun.route_exclude_address,
                 vec!["192.168.0.0/16", "10.0.0.0/8", "fc00::/7"]
+            );
+        });
+    }
+
+    /// kebab-case 与 snake_case 混写兼容（如手改 settings.toml 写 route-exclude-address / fake-ip-filter）。
+    #[test]
+    fn settings_toml_kebab_case_and_mixed_keys_preserved() {
+        // 纯 kebab-case
+        let raw_kebab = r#"
+[tun]
+enable = true
+auto-route = true
+route-exclude-address = ["169.254.0.0/16"]
+
+[dns]
+enable = true
+fake-ip-filter = ["*.lan", "+.local", "+.argotunnel.com"]
+"#;
+        let s = parse_settings_toml(raw_kebab).unwrap();
+        assert!(s.tun.enable);
+        assert_eq!(s.tun.route_exclude_address, vec!["169.254.0.0/16"]);
+        assert_eq!(
+            s.dns.fake_ip_filter,
+            vec!["*.lan", "+.local", "+.argotunnel.com"]
+        );
+
+        // snake_case 与 kebab-case 共存：数组合并去重不报错、不丢项
+        let raw_mixed = r#"
+[tun]
+enable = true
+route_exclude_address = ["192.168.0.0/16"]
+route-exclude-address = ["169.254.0.0/16", "192.168.0.0/16"]
+
+[dns]
+enable = true
+fake_ip_filter = ["*.lan", "+.local"]
+fake-ip-filter = ["*.lan", "+.local", "+.argotunnel.com"]
+"#;
+        let s2 = parse_settings_toml(raw_mixed).unwrap();
+        assert_eq!(
+            s2.tun.route_exclude_address,
+            vec!["192.168.0.0/16", "169.254.0.0/16"]
+        );
+        assert_eq!(
+            s2.dns.fake_ip_filter,
+            vec!["*.lan", "+.local", "+.argotunnel.com"]
+        );
+    }
+
+    /// 端到端回归：settings.toml 中修改 tun.route-exclude-address 与 dns.fake-ip-filter，
+    /// 经 load_settings → merge 生成 config.yaml 后两项均完整保留（含 kebab-case / 混写）。
+    #[test]
+    fn settings_to_merged_config_preserves_route_exclude_and_fake_ip_filter() {
+        use crate::core::merger::{merge, MergeContext};
+
+        with_dir(|| {
+            let raw = r#"
+mode = "rule"
+ipv6 = false
+allow_lan = false
+port = 7890
+socks_port = 7891
+mixed_port = 7892
+log_level = "info"
+external_controller = "127.0.0.1:9090"
+secret = "1234567890abcdef1234567890abcdef"
+
+[tun]
+enable = true
+stack = "mixed"
+auto_route = true
+route-exclude-address = ["169.254.0.0/16"]
+dns_hijack = ["any:53"]
+mtu = 9000
+
+[dns]
+enable = true
+listen = "0.0.0.0:1053"
+enhanced_mode = "fake-ip"
+fake_ip_range = "198.18.0.1/16"
+nameserver = ["https://doh.pub/dns-query"]
+default_nameserver = ["223.5.5.5"]
+fallback = ["tls://dns.alidns.com", "tls://dot.pub"]
+fake_ip_filter = ["*.lan", "+.local"]
+fake-ip-filter = ["*.lan", "+.local", "+.argotunnel.com"]
+"#;
+            std::fs::write(settings_path(), raw).unwrap();
+            let loaded = load_settings().unwrap();
+            let out = merge(MergeContext {
+                settings: &loaded,
+                overrides: &Overrides::default(),
+                subscription: None,
+            })
+            .expect("merge 应成功");
+            let v: serde_yaml::Value = serde_yaml::from_str(&out.config).unwrap();
+            assert_eq!(
+                v["tun"]["route-exclude-address"],
+                serde_yaml::Value::Sequence(vec![serde_yaml::Value::String(
+                    "169.254.0.0/16".into()
+                )])
+            );
+            assert_eq!(
+                v["dns"]["fake-ip-filter"],
+                serde_yaml::Value::Sequence(vec![
+                    serde_yaml::Value::String("*.lan".into()),
+                    serde_yaml::Value::String("+.local".into()),
+                    serde_yaml::Value::String("+.argotunnel.com".into()),
+                ])
             );
         });
     }

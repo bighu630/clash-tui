@@ -180,6 +180,8 @@ impl SubscriptionsPage {
             )));
             return None;
         }
+        // 若外部修改过 settings.toml，先同步磁盘最新配置再合并
+        st.sync_settings_from_disk();
         // M4：先合并。失败时不改动 active 标记与落盘状态
         match merge(MergeContext {
             settings: &st.settings,

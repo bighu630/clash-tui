@@ -114,6 +114,7 @@ impl DashboardPage {
         apply: impl FnOnce(&mut NetworkSettings),
         patch: serde_json::Value,
     ) -> UiCommand {
+        st.sync_settings_from_disk();
         let mut s = st.settings.clone();
         apply(&mut s);
         match save_settings(&s) {
@@ -979,6 +980,7 @@ mod tests {
             logs: VecDeque::new(),
             notices: VecDeque::new(),
             run_status: None,
+            settings_loaded_from_disk: false,
         }
     }
 
@@ -1927,28 +1929,30 @@ mod tests {
 
     #[test]
     fn dashboard_scroll_keys_do_not_produce_command() {
-        let mut page = DashboardPage::new();
-        let mut st = test_state();
-        for code in [
-            KeyCode::Up,
-            KeyCode::Down,
-            KeyCode::PageUp,
-            KeyCode::PageDown,
-            KeyCode::Home,
-            KeyCode::End,
-            KeyCode::Char('j'),
-            KeyCode::Char('k'),
-            KeyCode::Char('g'),
-            KeyCode::Char('G'),
-        ] {
-            let cmd = page.handle_key(KeyEvent::new(code, KeyModifiers::NONE), &mut st);
-            assert!(cmd.is_none(), "滚动键 {code:?} 不应产生 UiCommand");
-        }
-        // 非滚动键 m 仍应产生命令
-        let cmd = page.handle_key(
-            KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
-            &mut st,
-        );
-        assert!(cmd.is_some(), "m 应产生 PatchConfigs");
+        with_settings_dir(|| {
+            let mut page = DashboardPage::new();
+            let mut st = test_state();
+            for code in [
+                KeyCode::Up,
+                KeyCode::Down,
+                KeyCode::PageUp,
+                KeyCode::PageDown,
+                KeyCode::Home,
+                KeyCode::End,
+                KeyCode::Char('j'),
+                KeyCode::Char('k'),
+                KeyCode::Char('g'),
+                KeyCode::Char('G'),
+            ] {
+                let cmd = page.handle_key(KeyEvent::new(code, KeyModifiers::NONE), &mut st);
+                assert!(cmd.is_none(), "滚动键 {code:?} 不应产生 UiCommand");
+            }
+            // 非滚动键 m 仍应产生命令
+            let cmd = page.handle_key(
+                KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
+                &mut st,
+            );
+            assert!(cmd.is_some(), "m 应产生 PatchConfigs");
+        });
     }
 }

@@ -73,6 +73,9 @@ pub struct AppState {
     pub notices: VecDeque<(Instant, String)>,
     /// 运行状态（设置页运行方式区块显示；RefreshStatus 事件更新）
     pub run_status: Option<RunStatus>,
+    /// 是否由真实磁盘配置初始化（AppState::load 为 true，内存单测为 false）。
+    /// 为 true 时，在合并生成 config.yaml / 切入设置页 / 仪表盘双写前自动从磁盘同步最新 settings.toml。
+    pub settings_loaded_from_disk: bool,
 }
 
 impl AppState {
@@ -122,6 +125,19 @@ impl AppState {
             logs: VecDeque::new(),
             notices,
             run_status: None,
+            settings_loaded_from_disk: true,
+        }
+    }
+
+    /// 合并/应用/切入设置页前从磁盘同步最新 settings.toml，避免运行期间外部手改 settings.toml
+    /// 后刷新配置时仍沿用旧内存快照。仅在由磁盘加载初始化的真实运行态生效。
+    pub fn sync_settings_from_disk(&mut self) {
+        if !self.settings_loaded_from_disk {
+            return;
+        }
+        match load_settings() {
+            Ok(s) => self.settings = s,
+            Err(e) => self.notice(format!("[✗] 重载 settings.toml 失败（沿用内存配置）: {e}")),
         }
     }
 
@@ -591,6 +607,7 @@ where
             let _ = self.cmd_tx.send(UiCommand::RefreshGroups);
         }
         if idx == 5 {
+            self.state.sync_settings_from_disk();
             let st = &self.state;
             self.pages[idx].on_enter(st);
             let _ = self.cmd_tx.send(UiCommand::RefreshStatus);
@@ -2034,6 +2051,7 @@ mod tests {
             logs: VecDeque::new(),
             notices: VecDeque::new(),
             run_status: None,
+            settings_loaded_from_disk: false,
         };
         let (ui_tx, _) = mpsc::unbounded_channel();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -2643,6 +2661,37 @@ mod tests {
 
     /// switch_page(5) 触发 on_enter：设置页字段从 st.settings 同步。
     /// 验证方式：先改 st.settings，切页后 Ctrl+S 落盘的应是新值。
+    /// 运行期间外部修改 settings.toml，sync_settings_from_disk 应同步最新值到内存。
+    #[test]
+    fn sync_settings_from_disk_reloads_external_edits() {
+        with_settings_dir(|| {
+            let mut st = AppState::load();
+            assert!(st.settings_loaded_from_disk);
+            assert!(st.settings.tun.route_exclude_address.is_empty());
+
+            // 模拟外部编辑 settings.toml（含 kebab-case 与新增项）
+            let edited = r#"
+[tun]
+enable = true
+route-exclude-address = ["169.254.0.0/16"]
+
+[dns]
+fake-ip-filter = ["*.lan", "+.local", "+.argotunnel.com"]
+"#;
+            std::fs::write(crate::core::settings::settings_path(), edited).unwrap();
+
+            st.sync_settings_from_disk();
+            assert_eq!(
+                st.settings.tun.route_exclude_address,
+                vec!["169.254.0.0/16"]
+            );
+            assert_eq!(
+                st.settings.dns.fake_ip_filter,
+                vec!["*.lan", "+.local", "+.argotunnel.com"]
+            );
+        });
+    }
+
     #[test]
     fn switch_page_syncs_settings_page_fields() {
         with_settings_dir(|| {

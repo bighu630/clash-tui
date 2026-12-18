@@ -1323,6 +1323,7 @@ mod tests {
             logs: VecDeque::new(),
             notices: VecDeque::new(),
             run_status: None,
+            settings_loaded_from_disk: false,
         }
     }
 

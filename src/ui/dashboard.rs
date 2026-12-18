@@ -1170,7 +1170,14 @@ mod tests {
         let c4 = conn_with_rule("a.com", "", vec!["PROXY"], "tcp", "MATCH", "");
         assert_eq!(rule_label(&c4), "MATCH");
         // rule 非空 payload 非空
-        let c5 = conn_with_rule("a.com", "", vec!["PROXY"], "tcp", "GEOSITE", "category-ads-all");
+        let c5 = conn_with_rule(
+            "a.com",
+            "",
+            vec!["PROXY"],
+            "tcp",
+            "GEOSITE",
+            "category-ads-all",
+        );
         assert_eq!(rule_label(&c5), "GEOSITE,category-ads-all");
         // rule 为空但 payload 有值（异常 case，仍 fallback group）
         let c6 = ConnInfo {
@@ -1194,10 +1201,16 @@ mod tests {
             assert!(cw.host >= 1, "w={w} host 至少1");
             let sep = 1;
             assert!(
-                cw.host + cw.proc + cw.group + sep + NETWORK_WIDTH <= w as usize || w < NETWORK_WIDTH as u16 + 1,
+                cw.host + cw.proc + cw.group + sep + NETWORK_WIDTH <= w as usize
+                    || w < NETWORK_WIDTH as u16 + 1,
                 "w={w} 宽度和应 <= total: host {} + proc {} + group {} + sep {} + net {} = {} > {}",
-                cw.host, cw.proc, cw.group, sep, NETWORK_WIDTH,
-                cw.host + cw.proc + cw.group + sep + NETWORK_WIDTH, w
+                cw.host,
+                cw.proc,
+                cw.group,
+                sep,
+                NETWORK_WIDTH,
+                cw.host + cw.proc + cw.group + sep + NETWORK_WIDTH,
+                w
             );
         }
         // 80/85/99 -> proc 0, group 非0
@@ -1316,13 +1329,22 @@ mod tests {
             let upper = lines[0].to_string();
             let lower = lines[1].to_string();
             // 上行含 host 片段、TCP、↑/↓
-            assert!(upper.contains("example.com"), "total={total} 上行应含 host: {upper}");
+            assert!(
+                upper.contains("example.com"),
+                "total={total} 上行应含 host: {upper}"
+            );
             assert!(upper.contains("TCP"), "total={total} 上行应含 TCP: {upper}");
             assert!(upper.contains('↑'), "total={total} 上行应含 ↑: {upper}");
             assert!(upper.contains('↓'), "total={total} 上行应含 ↓: {upper}");
             // 下行以 " " 开头（缩进）、含进程 basename、含规则
-            assert!(lower.starts_with(' '), "total={total} 下行应以空格缩进: {lower:?}");
-            assert!(lower.contains("curl"), "total={total} 下行应含进程 curl: {lower}");
+            assert!(
+                lower.starts_with(' '),
+                "total={total} 下行应以空格缩进: {lower:?}"
+            );
+            assert!(
+                lower.contains("curl"),
+                "total={total} 下行应含进程 curl: {lower}"
+            );
             assert!(
                 lower.contains("DOMAIN,example.com"),
                 "total={total} 下行应含规则: {lower}"
@@ -1363,10 +1385,7 @@ mod tests {
             "w=85 下行应含分组: {lower85}"
         );
         let lower120 = conn_lines(&c2, 120)[1].to_string();
-        assert!(
-            lower120.contains("节点A"),
-            "w=120 下行应含分组: {lower120}"
-        );
+        assert!(lower120.contains("节点A"), "w=120 下行应含分组: {lower120}");
         // 29 以下不含分组（极窄防御，阈值 30）
         let lower29 = conn_lines(&c2, 29)[1].to_string();
         assert!(
@@ -1389,7 +1408,11 @@ mod tests {
                 process_path: long_proc.into(),
                 ..ConnMeta::default()
             },
-            chains: vec!["PROXY".to_string(), "节点A".to_string(), "超长分组名测试分组名测试".to_string()],
+            chains: vec![
+                "PROXY".to_string(),
+                "节点A".to_string(),
+                "超长分组名测试分组名测试".to_string(),
+            ],
             rule: long_rule.into(),
             rule_payload: long_payload.into(),
             upload: 1024 * 1024,
@@ -1428,7 +1451,12 @@ mod tests {
         for w in [85u16, 120] {
             let lines = conn_lines(&c, w);
             let combined = format!("{} {}", lines[0], lines[1]);
-            assert!(!combined.contains('…'), "w={w} 不应含 …: upper={} lower={}", lines[0], lines[1]);
+            assert!(
+                !combined.contains('…'),
+                "w={w} 不应含 …: upper={} lower={}",
+                lines[0],
+                lines[1]
+            );
             let host_w = upper_host_width(w);
             let host_raw = conn_host(&c);
             if crate::ui::widgets::display_width(&host_raw) > host_w {
@@ -1443,7 +1471,10 @@ mod tests {
                 (group_label(&c), group_w),
             ] {
                 let t = truncate_width(&raw, budget);
-                assert!(crate::ui::widgets::display_width(&t) <= budget, "w={w} raw={raw} budget={budget} trunc={t}");
+                assert!(
+                    crate::ui::widgets::display_width(&t) <= budget,
+                    "w={w} raw={raw} budget={budget} trunc={t}"
+                );
                 assert!(!t.contains('…'));
             }
         }
@@ -1483,7 +1514,10 @@ mod tests {
         // conn_line_with_width 兼容（返回上行）不 panic
         for w in [0u16, 1, 5, 20, 60, 120] {
             let line = conn_line_with_width(&c, w);
-            assert!(!line.to_string().is_empty(), "w={w} conn_line_with_width 不应空");
+            assert!(
+                !line.to_string().is_empty(),
+                "w={w} conn_line_with_width 不应空"
+            );
         }
         let _ = conn_line(&c);
     }
@@ -1531,10 +1565,7 @@ mod tests {
             assert!(s.contains("TCP"), "w={w} 上行应含 TCP: {s}");
             assert!(s.contains('↑'), "w={w} 上行应含 ↑: {s}");
             // 上行不应含进程/分组（已移至下行）
-            assert!(
-                !s.contains("super-long"),
-                "w={w} 上行不应含进程: {s}"
-            );
+            assert!(!s.contains("super-long"), "w={w} 上行不应含进程: {s}");
             assert!(!s.contains("节点A"), "w={w} 上行不应含分组: {s}");
             assert!(!s.contains('…'), "w={w} 上行不应含 …: {s}");
         }
@@ -1545,7 +1576,10 @@ mod tests {
             "w=120 下行应含进程: {lower120}"
         );
         assert!(!lower120.contains('…'), "w=120 下行不应含 …: {lower120}");
-        assert!(lower120.contains("DIRECT"), "w=120 下行应含规则 DIRECT: {lower120}");
+        assert!(
+            lower120.contains("DIRECT"),
+            "w=120 下行应含规则 DIRECT: {lower120}"
+        );
         assert!(
             lower120.contains("节点A") && lower120.contains('→'),
             "w=120 下行应含分组（带 →）: {lower120}"
@@ -1618,7 +1652,8 @@ mod tests {
         );
         assert!(s.contains("TCP"));
         // 保留中文宽度正确性验证，但不再要求以 "…" 结尾
-        let long_cn = "这是一个非常长的中文主机名测试用例用于验证截断逻辑是否正确处理宽字符.example.com";
+        let long_cn =
+            "这是一个非常长的中文主机名测试用例用于验证截断逻辑是否正确处理宽字符.example.com";
         let c2 = ConnInfo {
             meta: ConnMeta {
                 host: long_cn.into(),
@@ -1683,13 +1718,19 @@ mod tests {
         assert!(crate::ui::widgets::display_width(&proc_trunc) <= proc_w);
         if crate::ui::widgets::display_width(&proc_raw) > proc_w {
             assert!(proc_trunc.len() < proc_raw.len());
-            assert!(!proc_trunc.ends_with('…'), "超长进程不应以 … 结尾: {proc_trunc}");
+            assert!(
+                !proc_trunc.ends_with('…'),
+                "超长进程不应以 … 结尾: {proc_trunc}"
+            );
         }
         // 双行验证：下行含进程截断但不含 "…"
         let lower = conn_lines(&c, 120)[1].to_string();
         assert!(!lower.contains('…'), "下行不应含 …: {lower}");
         if crate::ui::widgets::display_width(&proc_raw) > proc_w {
-            assert!(lower.contains(&proc_trunc), "下行应含截断后进程: {lower} vs {proc_trunc}");
+            assert!(
+                lower.contains(&proc_trunc),
+                "下行应含截断后进程: {lower} vs {proc_trunc}"
+            );
         }
         // 旧 col_widths 场景也验证（保留兼容）
         let cw = col_widths(120);
@@ -1750,12 +1791,18 @@ mod tests {
         assert_eq!(page.conn_scroll, 0);
         page.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), &mut st);
         assert_eq!(page.conn_scroll, 1);
-        page.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE), &mut st);
+        page.handle_key(
+            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+            &mut st,
+        );
         assert_eq!(page.conn_scroll, 2);
         // Up 递减
         page.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE), &mut st);
         assert_eq!(page.conn_scroll, 1);
-        page.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE), &mut st);
+        page.handle_key(
+            KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE),
+            &mut st,
+        );
         assert_eq!(page.conn_scroll, 0);
         // 顶部 saturating_sub 不下溢
         page.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE), &mut st);
@@ -1772,19 +1819,31 @@ mod tests {
         page.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), &mut st);
         assert_eq!(page.conn_scroll, 0);
         page.conn_scroll = 2;
-        page.handle_key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE), &mut st);
+        page.handle_key(
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+            &mut st,
+        );
         assert_eq!(page.conn_scroll, 0);
         // End/G 置 MAX（render 中 clamp）
         page.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), &mut st);
         assert_eq!(page.conn_scroll, usize::MAX);
         page.conn_scroll = 0;
-        page.handle_key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE), &mut st);
+        page.handle_key(
+            KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE),
+            &mut st,
+        );
         assert_eq!(page.conn_scroll, usize::MAX);
         // PageDown/PageUp 按 visible 步进
         page.conn_scroll = 0;
-        page.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE), &mut st);
+        page.handle_key(
+            KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+            &mut st,
+        );
         assert_eq!(page.conn_scroll, 2);
-        page.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE), &mut st);
+        page.handle_key(
+            KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+            &mut st,
+        );
         assert_eq!(page.conn_scroll, 4);
         page.handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE), &mut st);
         assert_eq!(page.conn_scroll, 2);
@@ -1802,7 +1861,14 @@ mod tests {
         // 构造 5 条连接，inner.height=4 => visible=2，max_scroll=3
         // 终端高度 7 => status 1 + body 6 => left height 6 => inner 4 => visible 2
         let conns: Vec<ConnInfo> = (0..5)
-            .map(|i| conn_with(&format!("host{i}.com"), "/usr/bin/curl", vec!["PROXY"], "tcp"))
+            .map(|i| {
+                conn_with(
+                    &format!("host{i}.com"),
+                    "/usr/bin/curl",
+                    vec!["PROXY"],
+                    "tcp",
+                )
+            })
             .collect();
         let mut st = test_state();
         st.connections = conns.clone();
@@ -1826,7 +1892,9 @@ mod tests {
                 // body 区域足够大，保证 inner.height 能容纳 visible*2 行
                 // 直接调用 render_connections 的切片逻辑验证：skip(1).take(2) 得到 host1,host2
                 let visible = 2;
-                let scroll = page.conn_scroll.min(st.connections.len().saturating_sub(visible));
+                let scroll = page
+                    .conn_scroll
+                    .min(st.connections.len().saturating_sub(visible));
                 let slice: Vec<String> = st
                     .connections
                     .iter()
@@ -1848,7 +1916,10 @@ mod tests {
                 page.render(f, area, &st);
             })
             .unwrap();
-        assert_eq!(page.conn_scroll, 3, "End(usize::MAX) 渲染后应 clamp 到 max_scroll 3");
+        assert_eq!(
+            page.conn_scroll, 3,
+            "End(usize::MAX) 渲染后应 clamp 到 max_scroll 3"
+        );
         // Up 后应回到 2
         page.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE), &mut st);
         assert_eq!(page.conn_scroll, 2);
@@ -1874,7 +1945,10 @@ mod tests {
             assert!(cmd.is_none(), "滚动键 {code:?} 不应产生 UiCommand");
         }
         // 非滚动键 m 仍应产生命令
-        let cmd = page.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE), &mut st);
+        let cmd = page.handle_key(
+            KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
+            &mut st,
+        );
         assert!(cmd.is_some(), "m 应产生 PatchConfigs");
     }
 }

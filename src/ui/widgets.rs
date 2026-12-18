@@ -1278,7 +1278,12 @@ mod tests {
                     assert_eq!(out, s);
                 } else if max > 0 {
                     // 截断时应以 … 结尾
-                    assert!(out.ends_with('…'), "expected ellipsis for {:?} max {}", s, max);
+                    assert!(
+                        out.ends_with('…'),
+                        "expected ellipsis for {:?} max {}",
+                        s,
+                        max
+                    );
                 }
             }
         }

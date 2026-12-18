@@ -213,6 +213,7 @@ mod tests {
             assert_eq!(back.tun.enable, s.tun.enable);
             assert_eq!(back.tun.stack, s.tun.stack);
             assert_eq!(back.tun.auto_route, s.tun.auto_route);
+            assert_eq!(back.tun.route_exclude_address, s.tun.route_exclude_address);
             assert_eq!(back.tun.dns_hijack, s.tun.dns_hijack);
             assert_eq!(back.tun.mtu, s.tun.mtu);
             assert_eq!(back.dns.enable, s.dns.enable);
@@ -496,6 +497,41 @@ nameserver = [\"https://doh.pub/dns-query\"]\ndefault_nameserver = [\"223.5.5.5\
             let back_f2 = load_settings().unwrap();
             assert_eq!(back_f2.tun.auto_redirect, Some(false));
             assert_eq!(back_f2.tun.auto_detect_interface, Some(false));
+        });
+    }
+
+    /// route_exclude_address：旧配置缺字段默认空；非空 save/load 往返一致。
+    #[test]
+    fn tun_route_exclude_address_roundtrip() {
+        with_dir(|| {
+            // 默认空数组：落盘不含键，读回为空
+            let s_empty = NetworkSettings::default();
+            save_settings(&s_empty).unwrap();
+            let raw_empty = std::fs::read_to_string(settings_path()).unwrap();
+            assert!(!raw_empty.contains("route_exclude_address"));
+            let back_empty = load_settings().unwrap();
+            assert!(back_empty.tun.route_exclude_address.is_empty());
+
+            // 非空数组：落盘含键，读回一致
+            let s_set = NetworkSettings {
+                tun: TunSettings {
+                    route_exclude_address: vec![
+                        "192.168.0.0/16".into(),
+                        "10.0.0.0/8".into(),
+                        "fc00::/7".into(),
+                    ],
+                    ..TunSettings::default()
+                },
+                ..NetworkSettings::default()
+            };
+            save_settings(&s_set).unwrap();
+            let raw_set = std::fs::read_to_string(settings_path()).unwrap();
+            assert!(raw_set.contains("route_exclude_address"));
+            let back_set = load_settings().unwrap();
+            assert_eq!(
+                back_set.tun.route_exclude_address,
+                vec!["192.168.0.0/16", "10.0.0.0/8", "fc00::/7"]
+            );
         });
     }
 

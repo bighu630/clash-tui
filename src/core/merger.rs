@@ -276,6 +276,26 @@ pub fn merge(ctx: MergeContext) -> Result<MergeOutput, MergeError> {
     if let Some(v) = s.tun.auto_detect_interface {
         kv(&mut tun, "auto-detect-interface", v);
     }
+    let route_exclude_address: Vec<String> = s
+        .tun
+        .route_exclude_address
+        .iter()
+        .filter_map(|a| {
+            let trimmed = a.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
+        .collect();
+    if !route_exclude_address.is_empty() {
+        kv(
+            &mut tun,
+            "route-exclude-address",
+            str_seq(route_exclude_address),
+        );
+    }
     kv(
         &mut tun,
         "dns-hijack",
@@ -1146,6 +1166,85 @@ mod tests {
         assert!(m_p.contains_key(Value::String("auto-redirect".into())));
         assert!(!m_p.contains_key(Value::String("auto-detect-interface".into())));
         assert_eq!(v_p["tun"]["auto-redirect"], Value::Bool(true));
+    }
+
+    #[test]
+    fn tun_route_exclude_address_written_when_non_empty() {
+        // 默认空数组：不写 route-exclude-address 键
+        let out_default = do_merge(Overrides::default(), None);
+        let v_default = parse_out(&out_default);
+        let tun_default = v_default["tun"].as_mapping().unwrap();
+        assert!(!tun_default.contains_key(Value::String("route-exclude-address".into())));
+
+        // 全空白项同样视为未配置，不写键
+        let s_blank = NetworkSettings {
+            tun: TunSettings {
+                route_exclude_address: vec!["".into(), "   ".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let out_blank = merge(MergeContext {
+            settings: &s_blank,
+            overrides: &Overrides::default(),
+            subscription: None,
+        })
+        .expect("merge 应成功");
+        let v_blank: Value = serde_yaml::from_str(&out_blank.config).unwrap();
+        assert!(!v_blank["tun"]
+            .as_mapping()
+            .unwrap()
+            .contains_key(Value::String("route-exclude-address".into())));
+
+        // 非空 IPv4/IPv6 CIDR（含前后空白与空项）：trim 去空后按序写入
+        let s = NetworkSettings {
+            tun: TunSettings {
+                auto_redirect: Some(true),
+                auto_detect_interface: Some(true),
+                route_exclude_address: vec![
+                    " 192.168.0.0/16 ".into(),
+                    "".into(),
+                    "10.0.0.0/8".into(),
+                    "fc00::/7".into(),
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let out = merge(MergeContext {
+            settings: &s,
+            overrides: &Overrides::default(),
+            subscription: None,
+        })
+        .expect("merge 应成功");
+        let v: Value = serde_yaml::from_str(&out.config).unwrap();
+        assert_eq!(
+            v["tun"]["route-exclude-address"],
+            Value::Sequence(vec![
+                Value::String("192.168.0.0/16".into()),
+                Value::String("10.0.0.0/8".into()),
+                Value::String("fc00::/7".into()),
+            ])
+        );
+        let tun_keys: Vec<String> = v["tun"]
+            .as_mapping()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            tun_keys,
+            vec![
+                "enable",
+                "stack",
+                "auto-route",
+                "auto-redirect",
+                "auto-detect-interface",
+                "route-exclude-address",
+                "dns-hijack",
+                "mtu"
+            ]
+        );
     }
 
     #[test]

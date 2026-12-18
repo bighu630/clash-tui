@@ -448,6 +448,7 @@ auto_route = true
 # auto_redirect / auto_detect_interface 可选，三态，默认不配置（选"默认"时不写键，由 mihomo 自行决定）
 # auto_redirect = true  # 默认不配置，省略则由 mihomo 自行决定
 # auto_detect_interface = true  # 默认不配置，省略则由 mihomo 自行决定
+# route_exclude_address = ["192.168.0.0/16", "fc00::/7"]  # 可选：auto-route 时排除的自定义 CIDR 网段（为空时不写键）
 dns_hijack = ["any:53"]
 mtu = 9000
 

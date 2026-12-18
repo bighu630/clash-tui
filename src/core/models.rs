@@ -104,6 +104,9 @@ pub struct TunSettings {
     /// 是否自动检测出口接口；三态，默认不配置（None→不写键，由 mihomo 自行决定）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_detect_interface: Option<bool>,
+    /// 启用 auto-route 时排除的自定义网段（IPv4/IPv6 CIDR 数组，如 192.168.0.0/16、fc00::/7）；为空时不写键
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route_exclude_address: Vec<String>,
     pub dns_hijack: Vec<String>,
     pub mtu: u16,
 }
@@ -116,6 +119,7 @@ impl Default for TunSettings {
             auto_route: true,
             auto_redirect: None,
             auto_detect_interface: None,
+            route_exclude_address: Vec::new(),
             dns_hijack: vec!["any:53".into()],
             mtu: 9000,
         }
@@ -263,6 +267,7 @@ mod tests {
         assert!(t.auto_route);
         assert!(t.auto_redirect.is_none());
         assert!(t.auto_detect_interface.is_none());
+        assert!(t.route_exclude_address.is_empty());
         assert_eq!(t.dns_hijack, vec!["any:53"]);
         assert_eq!(t.mtu, 9000);
     }
@@ -315,6 +320,37 @@ mod tests {
             toml::from_str("enable = false\nstack = \"mixed\"\nauto_route = true\nauto_redirect = false\nauto_detect_interface = false\ndns_hijack = [\"any:53\"]\nmtu = 9000\n").unwrap();
         assert_eq!(legacy_false.auto_redirect, Some(false));
         assert_eq!(legacy_false.auto_detect_interface, Some(false));
+        assert!(legacy_false.route_exclude_address.is_empty());
+    }
+
+    #[test]
+    fn tun_route_exclude_address_serde() {
+        // 缺字段 → 空 Vec
+        let toml_str = "enable = false\nstack = \"mixed\"\nauto_route = true\ndns_hijack = [\"any:53\"]\nmtu = 9000\n";
+        let t: TunSettings = toml::from_str(toml_str).unwrap();
+        assert!(t.route_exclude_address.is_empty());
+
+        // 空数组序列化不写键，往返为空
+        let body_empty = toml::to_string(&TunSettings::default()).unwrap();
+        assert!(!body_empty.contains("route_exclude_address"));
+
+        // 显式空数组也能反序列化
+        let with_empty = format!("{toml_str}route_exclude_address = []\n");
+        let t_explicit_empty: TunSettings = toml::from_str(&with_empty).unwrap();
+        assert!(t_explicit_empty.route_exclude_address.is_empty());
+
+        // 非空数组序列化写键，往返一致
+        let t_set = TunSettings {
+            route_exclude_address: vec!["192.168.0.0/16".into(), "fc00::/7".into()],
+            ..TunSettings::default()
+        };
+        let body = toml::to_string(&t_set).unwrap();
+        assert!(body.contains("route_exclude_address"));
+        let back: TunSettings = toml::from_str(&body).unwrap();
+        assert_eq!(
+            back.route_exclude_address,
+            vec!["192.168.0.0/16", "fc00::/7"]
+        );
     }
 
     #[test]

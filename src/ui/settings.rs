@@ -25,13 +25,13 @@ pub(crate) const SECTIONS: &[(&str, usize, usize)] = &[
     ("网络", 6, 3),
     ("端口", 9, 3),
     ("日志", 12, 1),
-    ("TUN", 13, 7),
-    ("DNS", 20, 8),
-    ("其他", 28, 2),
+    ("TUN", 13, 8),
+    ("DNS", 21, 8),
+    ("其他", 29, 2),
 ];
 
 /// 字段总数（= SECTIONS 覆盖的 0..FIELD_COUNT）。
-pub(crate) const FIELD_COUNT: usize = 30;
+pub(crate) const FIELD_COUNT: usize = 31;
 
 /// config 字段起始索引（运行方式区块之后）。
 pub(crate) const CONFIG_START: usize = 6;
@@ -57,7 +57,7 @@ pub(crate) fn split_csv(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// 模型 → 表单字段（30 个：运行方式区块 6 + config 字段 24）。
+/// 模型 → 表单字段（31 个：运行方式区块 6 + config 字段 25）。
 /// f[1]/f[2]（路径/状态）为占位值，由 sync_from_settings 用 run_status 覆盖；
 /// f[3..6]（启停按钮）按 run_mode 启用或禁用。
 pub(crate) fn field_values(s: &NetworkSettings) -> Vec<FormField> {
@@ -181,6 +181,11 @@ pub(crate) fn field_values(s: &NetworkSettings) -> Vec<FormField> {
             kind: FieldKind::Text,
         },
         FormField {
+            label: "tun.route-exclude-address".into(),
+            value: csv(&s.tun.route_exclude_address),
+            kind: FieldKind::Text,
+        },
+        FormField {
             label: "dns.enable".into(),
             value: yn(s.dns.enable),
             kind: FieldKind::Dropdown(vec!["是".into(), "否".into()]),
@@ -268,6 +273,43 @@ fn parse_csv(label: &str, v: &str) -> Result<Vec<String>, ValidationError> {
     Ok(items)
 }
 
+/// 校验单个 IPv4/IPv6 CIDR（如 192.168.0.0/16、fc00::/7），与 mihomo netip.ParsePrefix 语义一致。
+fn is_valid_cidr(s: &str) -> bool {
+    let Some((ip_str, prefix_str)) = s.split_once('/') else {
+        return false;
+    };
+    if prefix_str.is_empty()
+        || !prefix_str.bytes().all(|b| b.is_ascii_digit())
+        || (prefix_str.len() > 1 && prefix_str.starts_with('0'))
+    {
+        return false;
+    }
+    let Ok(ip) = ip_str.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let Ok(prefix) = prefix_str.parse::<u8>() else {
+        return false;
+    };
+    match ip {
+        std::net::IpAddr::V4(_) => prefix <= 32,
+        std::net::IpAddr::V6(_) => prefix <= 128,
+    }
+}
+
+/// 可选 CIDR CSV：允许为空；非空时逐项校验 IPv4/IPv6 CIDR。
+fn parse_optional_cidr_csv(label: &str, v: &str) -> Result<Vec<String>, ValidationError> {
+    let items = split_csv(v);
+    for item in &items {
+        if !is_valid_cidr(item) {
+            return err(
+                label,
+                &format!("CIDR 格式无效: {item}（示例 192.168.0.0/16,fc00::/7）"),
+            );
+        }
+    }
+    Ok(items)
+}
+
 fn parse_yn(label: &str, v: &str) -> Result<bool, ValidationError> {
     match v {
         "是" => Ok(true),
@@ -307,7 +349,7 @@ fn parse_dropdown(label: &str, v: &str, options: &[&str]) -> Result<String, Vali
 pub(crate) fn apply_values(f: &[FormField]) -> Result<NetworkSettings, ValidationError> {
     debug_assert_eq!(f.len(), FIELD_COUNT, "字段数量必须与 SECTIONS 一致");
     let cfg = &f[CONFIG_START..];
-    debug_assert_eq!(cfg.len(), 24, "config 字段应为 24 个");
+    debug_assert_eq!(cfg.len(), 25, "config 字段应为 25 个");
     Ok(NetworkSettings {
         run_mode: {
             // Windows 仅 direct 一种选项（与 field_values 下拉一致）
@@ -341,23 +383,27 @@ pub(crate) fn apply_values(f: &[FormField]) -> Result<NetworkSettings, Validatio
             auto_detect_interface: parse_opt_yn("tun.auto-detect-interface", &cfg[11].value)?,
             mtu: parse_u16("tun.mtu", &cfg[12].value)?,
             dns_hijack: parse_csv("tun.dns-hijack", &cfg[13].value)?,
+            route_exclude_address: parse_optional_cidr_csv(
+                "tun.route-exclude-address",
+                &cfg[14].value,
+            )?,
         },
         dns: DnsSettings {
-            enable: parse_yn("dns.enable", &cfg[14].value)?,
-            listen: nonempty("dns.listen", &cfg[15].value)?,
+            enable: parse_yn("dns.enable", &cfg[15].value)?,
+            listen: nonempty("dns.listen", &cfg[16].value)?,
             enhanced_mode: parse_dropdown(
                 "dns.enhanced-mode",
-                &cfg[16].value,
+                &cfg[17].value,
                 &["fake-ip", "redir-host"],
             )?,
-            fake_ip_range: nonempty("dns.fake-ip-range", &cfg[17].value)?,
-            nameserver: parse_csv("dns.nameserver", &cfg[18].value)?,
-            default_nameserver: parse_csv("dns.default-nameserver", &cfg[19].value)?,
-            fallback: parse_csv("dns.fallback", &cfg[20].value)?,
-            fake_ip_filter: parse_csv("dns.fake-ip-filter", &cfg[21].value)?,
+            fake_ip_range: nonempty("dns.fake-ip-range", &cfg[18].value)?,
+            nameserver: parse_csv("dns.nameserver", &cfg[19].value)?,
+            default_nameserver: parse_csv("dns.default-nameserver", &cfg[20].value)?,
+            fallback: parse_csv("dns.fallback", &cfg[21].value)?,
+            fake_ip_filter: parse_csv("dns.fake-ip-filter", &cfg[22].value)?,
         },
-        external_controller: nonempty("external-controller", &cfg[22].value)?,
-        secret: nonempty("secret", &cfg[23].value)?,
+        external_controller: nonempty("external-controller", &cfg[23].value)?,
+        secret: nonempty("secret", &cfg[24].value)?,
     })
 }
 
@@ -878,7 +924,7 @@ impl Page for SettingsPage {
         }
         let end = (self.offset + vis).min(rows.len());
 
-        let label_w: u16 = 24;
+        let label_w: u16 = 26;
         let vx = body.x + label_w + 2;
         let vw = body.width.saturating_sub(label_w + 3).max(1);
 
@@ -1007,6 +1053,7 @@ mod tests {
                 auto_route: false,
                 auto_redirect: None,
                 auto_detect_interface: None,
+                route_exclude_address: vec!["192.168.0.0/16".into(), "fc00::/7".into()],
                 mtu: 1500,
                 dns_hijack: vec!["any:53".into(), "any:5353".into()],
             },
@@ -1033,7 +1080,7 @@ mod tests {
         assert_eq!(expect, FIELD_COUNT);
     }
 
-    /// 24 字段往返：field_values → apply_values 全等（总字段 30）。
+    /// 25 字段往返：field_values → apply_values 全等（总字段 31）。
     #[test]
     fn field_values_apply_values_roundtrip() {
         let s = fixed_settings();
@@ -1064,6 +1111,10 @@ mod tests {
         assert!(back.tun.auto_detect_interface.is_none());
         assert_eq!(back.tun.mtu, 1500);
         assert_eq!(back.tun.dns_hijack, vec!["any:53", "any:5353"]);
+        assert_eq!(
+            back.tun.route_exclude_address,
+            vec!["192.168.0.0/16", "fc00::/7"]
+        );
         assert!(!back.dns.enable);
         assert_eq!(back.dns.listen, "0.0.0.0:1053");
         assert_eq!(back.dns.enhanced_mode, "redir-host");
@@ -1089,6 +1140,7 @@ mod tests {
         assert_eq!(back.dns.enhanced_mode, "fake-ip");
         assert!(back.tun.auto_redirect.is_none());
         assert!(back.tun.auto_detect_interface.is_none());
+        assert!(back.tun.route_exclude_address.is_empty());
     }
 
     /// 校验错误：非法端口/空 CSV/空文本，错误信息含字段 label。
@@ -1108,17 +1160,56 @@ mod tests {
         assert_eq!(apply_values(&fields).unwrap_err().label, "port");
         // 空 CSV（先恢复合法端口，否则 port 先报错）
         fields[9].value = "1080".into();
-        fields[24].value = " , , ".into();
+        fields[25].value = " , , ".into();
         let e = apply_values(&fields).unwrap_err();
         assert_eq!(e.label, "dns.nameserver");
         // 空文本
-        fields[24].value = "1.1.1.1".into();
-        fields[21].value = "".into();
+        fields[25].value = "1.1.1.1".into();
+        fields[22].value = "".into();
         assert_eq!(apply_values(&fields).unwrap_err().label, "dns.listen");
         // 非法枚举（绕过 UI 直接改值）
-        fields[21].value = "0.0.0.0:1053".into();
+        fields[22].value = "0.0.0.0:1053".into();
         fields[6].value = "hack".into();
         assert_eq!(apply_values(&fields).unwrap_err().label, "mode");
+    }
+
+    /// tun.route-exclude-address：允许留空；支持 IPv4/IPv6 CIDR 逗号分隔；非法 CIDR 报错。
+    #[test]
+    fn tun_route_exclude_address_roundtrip_and_validation() {
+        let mut fields = field_values(&fixed_settings());
+        assert_eq!(fields[20].label, "tun.route-exclude-address");
+        assert_eq!(fields[20].value, "192.168.0.0/16,fc00::/7");
+
+        // 留空 / 仅逗号空白 → 空数组（合法）
+        fields[20].value = "".into();
+        let res_empty = apply_values(&fields).expect("留空应合法");
+        assert!(res_empty.tun.route_exclude_address.is_empty());
+        fields[20].value = " , , ".into();
+        let res_blank = apply_values(&fields).expect("纯空白分隔应合法");
+        assert!(res_blank.tun.route_exclude_address.is_empty());
+
+        // 合法混合 IPv4/IPv6 CIDR
+        fields[20].value = " 10.0.0.0/8 , 172.16.0.0/12 , fc00::/7 ".into();
+        let back = apply_values(&fields).expect("合法 CIDR 应通过");
+        assert_eq!(
+            back.tun.route_exclude_address,
+            vec!["10.0.0.0/8", "172.16.0.0/12", "fc00::/7"]
+        );
+
+        // 非法项应定位到 tun.route-exclude-address
+        for bad in [
+            "192.168.1.1",
+            "192.168.0.0/33",
+            "fc00::/129",
+            "192.168.0.0/+16",
+            "192.168.0.0/08",
+            "not-a-cidr/16",
+            "10.0.0.0/8,bad",
+        ] {
+            fields[20].value = bad.into();
+            let e = apply_values(&fields).unwrap_err();
+            assert_eq!(e.label, "tun.route-exclude-address", "非法值应报错: {bad}");
+        }
     }
 
     /// secret 字段：ReadOnly + 值透传。
@@ -1126,9 +1217,9 @@ mod tests {
     fn secret_field_is_readonly() {
         let s = fixed_settings();
         let fields = field_values(&s);
-        assert_eq!(fields[29].label, "secret");
-        assert_eq!(fields[29].value, "a".repeat(32));
-        assert_eq!(fields[29].kind, FieldKind::ReadOnly);
+        assert_eq!(fields[30].label, "secret");
+        assert_eq!(fields[30].value, "a".repeat(32));
+        assert_eq!(fields[30].kind, FieldKind::ReadOnly);
     }
 
     /// TUN 新增开关：三态，默认不配置（「默认」），往返正确。
@@ -1482,8 +1573,8 @@ mod tests {
     fn text_field_edit_mode() {
         let mut st = test_state();
         let mut p = page_with_state(&st);
-        // dns.listen（index 21）进入编辑后追加端口
-        p.focused = 21;
+        // dns.listen（index 22）进入编辑后追加端口
+        p.focused = 22;
         press(
             &mut p,
             &mut st,
@@ -1515,7 +1606,7 @@ mod tests {
             &mut st,
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         );
-        assert_eq!(p.fields[21].value, "0.0.0.0:1053:15");
+        assert_eq!(p.fields[22].value, "0.0.0.0:1053:15");
         assert!(!p.editing, "Esc 退出编辑模式");
     }
 
@@ -1554,7 +1645,7 @@ mod tests {
             &mut st,
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         );
-        p.focused = 21;
+        p.focused = 22;
         press(
             &mut p,
             &mut st,
@@ -1566,7 +1657,7 @@ mod tests {
             KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
         );
         assert_eq!(
-            p.fields[21].value, "0.0.0.0:1053a",
+            p.fields[22].value, "0.0.0.0:1053a",
             "Text 字段任意字符可插入"
         );
     }
